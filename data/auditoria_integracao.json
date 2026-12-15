@@ -1,0 +1,24 @@
+{
+  "fontes": {
+    "meteorologia": "Open-Meteo Historical Weather API / ERA5",
+    "avicultura": "IBGE SIDRA / PPM / Tabela 3939 / Galináceos - total"
+  },
+  "periodo": "2019-01-01 a 2025-12-31",
+  "municipios": 16,
+  "observacoes_horarias": 981888,
+  "observacoes_mensais": 1344,
+  "observacoes_municipio_ano": 112,
+  "faltantes_primarios": 0,
+  "limiar_temp_exploratorio_c": 32.0,
+  "indice_continuo": "0.85*T_bulbo_seco + 0.15*T_bulbo_umido_estimado",
+  "bulbo_umido": "aproximação Stull (2011), T e UR; pressão não empregada",
+  "avisos": [
+    "THI sem limites clínicos de estresse para aves",
+    "limiar de temperatura externa meramente exploratório",
+    "efetivo de galináceos não equivale a abates ou produção anual",
+    "IBGE 2025 preliminar conforme notas originais",
+    "dados climáticos ERA5 representam células de grade, não medições em aviários"
+  ],
+  "modelo_meteorologico": "era5",
+  "celulas_meteorologicas_distintas": 11
+}
