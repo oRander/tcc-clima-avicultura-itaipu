@@ -131,9 +131,21 @@ def get_period_analysis(
     _df_hourly: pd.DataFrame,
     ano_ini: int,
     ano_fim: int,
+    selected_months: tuple[int, ...],
     threshold_c: float,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    mask = (_df_hourly["ano"] >= ano_ini) & (_df_hourly["ano"] <= ano_fim)
+    if not selected_months:
+        empty_ep = identify_heat_episodes(_df_hourly.iloc[0:0], threshold_c=threshold_c)
+        empty_sum = summarize_municipalities(
+            _df_hourly.iloc[0:0], empty_ep, threshold_c=threshold_c
+        )
+        return empty_ep, empty_sum
+
+    mask = (
+        (_df_hourly["ano"] >= ano_ini)
+        & (_df_hourly["ano"] <= ano_fim)
+        & (_df_hourly["mes"].isin(selected_months))
+    )
     df_period = _df_hourly.loc[mask]
     episodes = identify_heat_episodes(df_period, threshold_c=threshold_c)
     summary = summarize_municipalities(df_period, episodes, threshold_c=threshold_c)
@@ -146,10 +158,16 @@ def get_annual_climate_by_municipality(
     _df_episodes_period: pd.DataFrame,
     ano_ini: int,
     ano_fim: int,
+    selected_months: tuple[int, ...],
     threshold_c: float,
 ) -> pd.DataFrame:
-    mask = (_df_hourly["ano"] >= ano_ini) & (_df_hourly["ano"] <= ano_fim)
-    df_p = _df_hourly.loc[mask].assign(_crit=_df_hourly.loc[mask, "temperatura_c"] >= threshold_c)
+    mask = (
+        (_df_hourly["ano"] >= ano_ini)
+        & (_df_hourly["ano"] <= ano_fim)
+        & (_df_hourly["mes"].isin(selected_months))
+    )
+    df_p = _df_hourly.loc[mask]
+    df_p = df_p.assign(_crit=df_p["temperatura_c"] >= threshold_c)
 
     annual = (
         df_p.groupby(["municipio", "uf", "ano"], observed=True, as_index=False)

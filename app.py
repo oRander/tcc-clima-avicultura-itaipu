@@ -29,6 +29,60 @@ TEMP_ORANGE = "#EA580C"
 HUMIDITY_BLUE = "#0284C7"
 ALERT_RED = "#DC2626"
 
+MONTH_NAMES = {
+    1: "Janeiro",
+    2: "Fevereiro",
+    3: "Março",
+    4: "Abril",
+    5: "Maio",
+    6: "Junho",
+    7: "Julho",
+    8: "Agosto",
+    9: "Setembro",
+    10: "Outubro",
+    11: "Novembro",
+    12: "Dezembro",
+}
+
+MONTH_SHORT = {
+    1: "Jan",
+    2: "Fev",
+    3: "Mar",
+    4: "Abr",
+    5: "Mai",
+    6: "Jun",
+    7: "Jul",
+    8: "Ago",
+    9: "Set",
+    10: "Out",
+    11: "Nov",
+    12: "Dez",
+}
+
+
+def fmt_int(value: int) -> str:
+    return f"{value:,}".replace(",", ".")
+
+
+def format_months_summary(
+    selected_months: tuple[int, ...],
+    all_months: list[int],
+) -> tuple[str, str, str]:
+    """Retorna (rotulo_longo, rotulo_curto, sufixo_arquivo) para os meses escolhidos."""
+    if list(selected_months) == all_months:
+        return "Todos os meses (Jan–Dez)", "Jan–Dez", "todos_meses"
+    if len(selected_months) == 1:
+        m = selected_months[0]
+        return MONTH_NAMES.get(m, str(m)), MONTH_SHORT.get(m, str(m)), f"mes_{m:02d}"
+    long_lbl = ", ".join(MONTH_NAMES.get(m, str(m)) for m in selected_months)
+    short_lbl = ", ".join(MONTH_SHORT.get(m, str(m)) for m in selected_months)
+    slug = "meses_" + "_".join(f"{m:02d}" for m in selected_months)
+    return long_lbl, short_lbl, slug
+
+
+def select_all_months(all_months: list[int]) -> None:
+    st.session_state["sel_meses"] = list(all_months)
+
 
 def inject_custom_css() -> None:
     st.html(
@@ -295,6 +349,10 @@ def main() -> None:
     mun_options = mun_uf_df["municipio"].tolist()
     mun_to_uf = dict(zip(mun_uf_df["municipio"], mun_uf_df["uf"]))
     years_available = sorted(df_hourly["ano"].unique().astype(int).tolist())
+    months_available = sorted(df_hourly["mes"].unique().astype(int).tolist())
+
+    if "sel_meses" not in st.session_state:
+        st.session_state["sel_meses"] = list(months_available)
 
     # ================= CARTÃO DE FILTROS (RF01, RF02, RF05) =================
     with st.container(border=True, key="card_filtros"):
@@ -335,12 +393,42 @@ def main() -> None:
                 key="inp_limiar",
             )
 
+        m1, m2 = st.columns([5.0, 1.1], vertical_alignment="bottom")
+        with m1:
+            selected_months_raw = st.multiselect(
+                "Meses",
+                options=months_available,
+                format_func=lambda m: MONTH_NAMES.get(m, str(m)),
+                placeholder="Selecione um ou mais meses...",
+                key="sel_meses",
+            )
+        with m2:
+            st.button(
+                "Todos os meses",
+                on_click=select_all_months,
+                args=(months_available,),
+                disabled=(len(selected_months_raw) == len(months_available)),
+                width="stretch",
+                key="btn_all_months",
+            )
+
+    if not selected_months_raw:
+        st.warning(
+            "Nenhum mês selecionado. Escolha **pelo menos um mês** no filtro acima para exibir os indicadores climáticos, gráficos e exportações."
+        )
+        st.stop()
+
+    selected_months = tuple(sorted(int(m) for m in selected_months_raw))
+    months_long_label, months_short_label, months_slug = format_months_summary(
+        selected_months, months_available
+    )
+
     # ================= CÁLCULOS EM CACHE =================
     df_episodes_all, df_summary_16 = get_period_analysis(
-        df_hourly, ano_ini, ano_fim, float(threshold_c)
+        df_hourly, ano_ini, ano_fim, selected_months, float(threshold_c)
     )
     df_annual_all = get_annual_climate_by_municipality(
-        df_hourly, df_episodes_all, ano_ini, ano_fim, float(threshold_c)
+        df_hourly, df_episodes_all, ano_ini, ano_fim, selected_months, float(threshold_c)
     )
     era5_clusters = get_era5_clusters(df_hourly)
 
@@ -348,6 +436,7 @@ def main() -> None:
         (df_hourly["municipio"].astype(str) == selected_mun)
         & (df_hourly["ano"] >= ano_ini)
         & (df_hourly["ano"] <= ano_fim)
+        & (df_hourly["mes"].isin(selected_months))
     )
     df_mun_hourly = df_hourly.loc[mask_mun].copy()
     df_mun_episodes = df_episodes_all.loc[
@@ -377,12 +466,12 @@ def main() -> None:
             <div class="kpi-card">
                 <div class="kpi-label">Temperatura Máxima</div>
                 <div class="kpi-value kpi-temp">{temp_max:.2f} °C</div>
-                <div class="kpi-sub">Período {ano_ini}–{ano_fim}</div>
+                <div class="kpi-sub">{ano_ini}–{ano_fim} &bull; {months_short_label}</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Umidade Relativa Média</div>
                 <div class="kpi-value kpi-hum">{umid_media:.1f} %</div>
-                <div class="kpi-sub">{total_h:,} horas analisadas</div>
+                <div class="kpi-sub">{fmt_int(total_h)} horas analisadas</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">THI Médio</div>
@@ -396,16 +485,16 @@ def main() -> None:
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Horas ≥ {threshold_c:.1f} °C</div>
-                <div class="kpi-value kpi-crit">{crit_h:,}</div>
+                <div class="kpi-value kpi-crit">{fmt_int(crit_h)}</div>
                 <div class="kpi-sub">{pct_crit:.2f}% do período</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Episódios de Calor</div>
-                <div class="kpi-value kpi-crit">{qtd_ep:,}</div>
+                <div class="kpi-value kpi-crit">{fmt_int(qtd_ep)}</div>
                 <div class="kpi-sub">Horas consecutivas</div>
             </div>
         </div>
-        """.replace(",", ".")
+        """
     )
 
     # ==================================================================
@@ -413,7 +502,7 @@ def main() -> None:
     # ==================================================================
     render_section_header(
         "Análise climática histórica",
-        f"Evolução temporal de temperatura, umidade relativa e THI para {selected_mun} ({selected_uf}) entre {ano_ini} e {ano_fim}.",
+        f"Evolução temporal de temperatura, umidade relativa e THI para {selected_mun} ({selected_uf}) entre {ano_ini} e {ano_fim} ({months_long_label}).",
         with_divider=True,
     )
 
@@ -423,14 +512,13 @@ def main() -> None:
             options=["Mensal", "Diária", "Horária"],
             horizontal=True,
         )
-        if granularity == "Horária" and (ano_fim - ano_ini) >= 2:
+        if granularity == "Horária" and total_h > 15000:
             st.caption(
-                f"Exibindo {total_h:,} registros horários. Para interação mais leve, selecione 1–2 anos ou use Mensal/Diária.".replace(
-                    ",", "."
-                )
+                f"Exibindo {fmt_int(total_h)} registros horários. Para interação mais leve, selecione 1–2 anos, menos meses ou use Mensal/Diária."
             )
 
     df_series = build_aggregated_series(df_mun_hourly, granularity)
+    monthly_mode = "lines+markers" if granularity == "Mensal" else "lines"
 
     col_h1, col_h2 = st.columns(2)
     with col_h1:
@@ -442,6 +530,7 @@ def main() -> None:
                         x=df_series["periodo"],
                         y=df_series["temp_max_c"],
                         name="Temp. Máxima (°C)",
+                        mode=monthly_mode,
                         line=dict(color=ALERT_RED, width=1.4, dash="dot"),
                     ),
                     secondary_y=False,
@@ -451,6 +540,7 @@ def main() -> None:
                         x=df_series["periodo"],
                         y=df_series["temp_media_c"],
                         name="Temp. Média (°C)",
+                        mode=monthly_mode,
                         line=dict(color=TEMP_ORANGE, width=2.2),
                     ),
                     secondary_y=False,
@@ -460,6 +550,7 @@ def main() -> None:
                         x=df_series["periodo"],
                         y=df_series["umidade_media_pct"],
                         name="Umidade Média (%)",
+                        mode=monthly_mode,
                         line=dict(color=HUMIDITY_BLUE, width=1.8),
                         opacity=0.85,
                     ),
@@ -511,6 +602,7 @@ def main() -> None:
                         x=df_series["periodo"],
                         y=df_series["thi_max"],
                         name="THI Máximo",
+                        mode=monthly_mode,
                         line=dict(color="#15803D", width=1.5, dash="dot"),
                     )
                 )
@@ -519,6 +611,7 @@ def main() -> None:
                         x=df_series["periodo"],
                         y=df_series["thi_medio"],
                         name="THI Médio",
+                        mode=monthly_mode,
                         line=dict(color=PRIMARY_GREEN, width=2.3),
                         fill="tozeroy",
                         fillcolor="rgba(22, 78, 61, 0.10)",
@@ -585,7 +678,7 @@ def main() -> None:
                 secondary_y=True,
             )
             fig_prof.update_layout(
-                title="Ciclo Diário Médio (0h–23h)",
+                title=f"Ciclo Diário Médio (0h–23h) — {months_short_label}",
                 xaxis=dict(title="Hora do dia", dtick=2),
                 hovermode="x unified",
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
@@ -596,7 +689,10 @@ def main() -> None:
 
     with col_h4:
         with st.container(border=True, key="card_hist_tabela"):
-            st.markdown(f'<div class="card-title">Tabela histórica ({granularity}) — {selected_mun}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="card-title">Tabela histórica ({granularity}) — {selected_mun} ({months_short_label})</div>',
+                unsafe_allow_html=True,
+            )
             if granularity == "Horária" and len(df_series) > 5000:
                 st.caption("Exibindo as primeiras 5.000 linhas; o botão abaixo exporta a série completa.")
                 st.dataframe(df_series.head(5000), width="stretch", hide_index=True, height=285)
@@ -605,7 +701,7 @@ def main() -> None:
             st.download_button(
                 label=f"⬇️ Baixar série {granularity.lower()} (CSV)",
                 data=to_csv_bytes(df_series),
-                file_name=f"serie_{granularity.lower()}_{selected_mun}_{ano_ini}_{ano_fim}.csv",
+                file_name=f"serie_{granularity.lower()}_{selected_mun}_{ano_ini}_{ano_fim}_{months_slug}.csv",
                 mime="text/csv",
                 key="dl_hist_series",
             )
@@ -615,7 +711,7 @@ def main() -> None:
     # ==================================================================
     render_section_header(
         "Episódios de calor",
-        f"Sequências consecutivas de horas com temperatura ≥ {threshold_c:.1f} °C em {selected_mun} ({selected_uf}).",
+        f"Sequências consecutivas de horas com temperatura ≥ {threshold_c:.1f} °C em {selected_mun} ({selected_uf}) | Meses: {months_long_label}.",
         with_divider=True,
     )
 
@@ -629,7 +725,7 @@ def main() -> None:
         <div class="kpi-grid">
             <div class="kpi-card">
                 <div class="kpi-label">Quantidade de Episódios</div>
-                <div class="kpi-value kpi-crit">{qtd_ep:,}</div>
+                <div class="kpi-value kpi-crit">{fmt_int(qtd_ep)}</div>
                 <div class="kpi-sub">Limiar ≥ {threshold_c:.1f} °C</div>
             </div>
             <div class="kpi-card">
@@ -653,7 +749,7 @@ def main() -> None:
                 <div class="kpi-sub">Pico de severidade</div>
             </div>
         </div>
-        """.replace(",", ".")
+        """
     )
 
     col_e1, col_e2 = st.columns(2)
@@ -680,7 +776,7 @@ def main() -> None:
                 secondary_y=True,
             )
             fig_anual_hc.update_layout(
-                title="Horas Críticas e Episódios por Ano",
+                title=f"Horas Críticas e Episódios por Ano ({months_short_label})",
                 xaxis=dict(dtick=1),
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
             )
@@ -699,7 +795,7 @@ def main() -> None:
                 )
             )
             fig_anual_int.update_layout(
-                title="Intensidade Acumulada Anual (°C·h)",
+                title=f"Intensidade Acumulada Anual (°C·h) — {months_short_label}",
                 xaxis=dict(title="Ano", dtick=1),
                 yaxis_title="Intensidade (°C·h)",
             )
@@ -709,7 +805,7 @@ def main() -> None:
         with st.container(border=True, key="card_ep_vazio"):
             st.info(
                 f"Nenhum episódio com temperatura ≥ {threshold_c:.1f} °C foi registrado em "
-                f"{selected_mun} entre {ano_ini} e {ano_fim}."
+                f"{selected_mun} entre {ano_ini} e {ano_fim} nos meses selecionados ({months_long_label})."
             )
     else:
         col_e3, col_e4 = st.columns(2)
@@ -772,7 +868,7 @@ def main() -> None:
 
         with st.container(border=True, key="card_ep_tabela"):
             st.markdown(
-                f'<div class="card-title">Registro detalhado dos episódios de calor — {selected_mun}</div>',
+                f'<div class="card-title">Registro detalhado dos episódios de calor — {selected_mun} ({months_short_label})</div>',
                 unsafe_allow_html=True,
             )
             st.dataframe(
@@ -796,7 +892,7 @@ def main() -> None:
             st.download_button(
                 label=f"⬇️ Baixar episódios de {selected_mun} (CSV)",
                 data=to_csv_bytes(df_mun_episodes),
-                file_name=f"episodios_{selected_mun}_{ano_ini}_{ano_fim}_limiar_{threshold_c:.1f}.csv",
+                file_name=f"episodios_{selected_mun}_{ano_ini}_{ano_fim}_{months_slug}_limiar_{threshold_c:.1f}.csv",
                 mime="text/csv",
                 key="dl_ep_mun",
             )
@@ -806,7 +902,7 @@ def main() -> None:
     # ==================================================================
     render_section_header(
         "Comparação entre municípios",
-        f"Desempenho comparativo dos 16 municípios lindeiros entre {ano_ini} e {ano_fim} (limiar ≥ {threshold_c:.1f} °C).",
+        f"Desempenho comparativo dos 16 municípios lindeiros entre {ano_ini} e {ano_fim} | Meses: {months_long_label} (limiar ≥ {threshold_c:.1f} °C).",
         with_divider=True,
     )
 
@@ -935,7 +1031,10 @@ def main() -> None:
             st.plotly_chart(style_plotly(fig_thi_16, height=400), width="stretch")
 
     with st.container(border=True, key="card_comp_tabela"):
-        st.markdown('<div class="card-title">Tabela comparativa dos 16 municípios</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="card-title">Tabela comparativa dos 16 municípios ({months_short_label})</div>',
+            unsafe_allow_html=True,
+        )
         st.dataframe(
             df_summary_16,
             width="stretch",
@@ -960,7 +1059,7 @@ def main() -> None:
         st.download_button(
             label="⬇️ Baixar comparativo dos 16 municípios (CSV)",
             data=to_csv_bytes(df_summary_16),
-            file_name=f"comparativo_16_municipios_{ano_ini}_{ano_fim}_limiar_{threshold_c:.1f}.csv",
+            file_name=f"comparativo_16_municipios_{ano_ini}_{ano_fim}_{months_slug}_limiar_{threshold_c:.1f}.csv",
             mime="text/csv",
             key="dl_comp_16",
         )
@@ -978,6 +1077,12 @@ def main() -> None:
         "**Aviso Metodológico Obrigatório:** Os dados da PPM/IBGE correspondem ao **efetivo anual de galináceos** "
         "(estoque estimado de aves), **não representando volume de produção**. A comparação com variáveis "
         "climáticas é **estritamente exploratória e descritiva**, sem estabelecer relação de causa e efeito."
+    )
+
+    st.info(
+        f"**Sobre o filtro de meses ({months_long_label}):** O **efetivo de galináceos (PPM/IBGE) é anual**, "
+        "portanto seus valores **não mudam** conforme os meses selecionados. Apenas os **indicadores climáticos** "
+        "exibidos nos gráficos, tabelas e exportação abaixo consideram os meses escolhidos."
     )
 
     df_ibge_period = df_ibge.loc[(df_ibge["ano"] >= ano_ini) & (df_ibge["ano"] <= ano_fim)].copy()
@@ -1059,14 +1164,14 @@ def main() -> None:
                 go.Scatter(
                     x=df_av["ano"],
                     y=df_av[chosen_clim_col],
-                    name=chosen_clim_label,
+                    name=f"{chosen_clim_label} ({months_short_label})",
                     mode="lines+markers",
                     line=dict(color=TEMP_ORANGE, width=2.5),
                 ),
                 secondary_y=True,
             )
             fig_av1.update_layout(
-                title=f"Efetivo de Galináceos vs {chosen_clim_label} ({title_suffix})",
+                title=f"Efetivo Anual vs {chosen_clim_label} ({title_suffix})",
                 xaxis=dict(title="Ano", dtick=1),
                 hovermode="x unified",
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
@@ -1114,7 +1219,7 @@ def main() -> None:
                 text="ano",
                 title=f"Dispersão Exploratória — Sem Causalidade{corr_txt}",
                 labels={
-                    chosen_clim_col: chosen_clim_label,
+                    chosen_clim_col: f"{chosen_clim_label} ({months_short_label})",
                     "efetivo_galinaceos": "Efetivo de galináceos (cabeças)",
                 },
             )
@@ -1123,7 +1228,10 @@ def main() -> None:
 
     with col_a4:
         with st.container(border=True, key="card_ibge_tabela"):
-            st.markdown(f'<div class="card-title">Base anual integrada — {title_suffix}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="card-title">Base anual integrada — {title_suffix} (clima: {months_short_label})</div>',
+                unsafe_allow_html=True,
+            )
             st.dataframe(
                 df_av,
                 width="stretch",
@@ -1143,7 +1251,7 @@ def main() -> None:
             st.download_button(
                 label="⬇️ Baixar base anual Clima + IBGE (CSV)",
                 data=to_csv_bytes(df_joined_all),
-                file_name=f"base_anual_clima_ibge_{ano_ini}_{ano_fim}_limiar_{threshold_c:.1f}.csv",
+                file_name=f"base_anual_clima_ibge_{ano_ini}_{ano_fim}_{months_slug}_limiar_{threshold_c:.1f}.csv",
                 mime="text/csv",
                 key="dl_ibge_all",
             )
@@ -1203,7 +1311,6 @@ def main() -> None:
                 sim_tbu = float(stull_wet_bulb(sim_t, sim_ur))
                 sim_thi = float(compute_thi(sim_t, sim_tbu))
                 dep_psicro = sim_t - sim_tbu
-                cond_classe = "kpi-crit" if sim_t >= threshold_c else "kpi-thi"
                 cond_texto = f"≥ {threshold_c:.1f} °C (Crítica)" if sim_t >= threshold_c else f"< {threshold_c:.1f} °C (Normal)"
 
                 st.html(
@@ -1275,7 +1382,7 @@ def main() -> None:
     # ==================================================================
     render_section_header(
         "Exportação",
-        "Download em CSV (UTF-8 com BOM, compatível com Excel) dos dados filtrados e resultados calculados.",
+        f"Download em CSV (UTF-8 com BOM, compatível com Excel) dos dados filtrados ({ano_ini}–{ano_fim} | {months_long_label}).",
         with_divider=True,
     )
 
@@ -1286,29 +1393,29 @@ def main() -> None:
     with ex1:
         with st.container(border=True, key="card_exp_mun"):
             st.markdown(
-                f'<div class="card-title">Município selecionado: {selected_mun} ({ano_ini}–{ano_fim})</div>',
+                f'<div class="card-title">Município selecionado: {selected_mun} ({ano_ini}–{ano_fim} | {months_short_label})</div>',
                 unsafe_allow_html=True,
             )
             st.download_button(
-                label=f"⬇️ Dados horários filtrados ({len(df_mun_hourly):,} linhas)".replace(",", "."),
+                label=f"⬇️ Dados horários filtrados ({fmt_int(len(df_mun_hourly))} linhas)",
                 data=to_csv_bytes(df_mun_hourly),
-                file_name=f"clima_horario_{selected_mun}_{ano_ini}_{ano_fim}.csv",
+                file_name=f"clima_horario_{selected_mun}_{ano_ini}_{ano_fim}_{months_slug}.csv",
                 mime="text/csv",
                 width="stretch",
                 key="dl_exp_hor",
             )
             st.download_button(
-                label=f"⬇️ Série diária agregada ({len(df_daily_mun):,} linhas)".replace(",", "."),
+                label=f"⬇️ Série diária agregada ({fmt_int(len(df_daily_mun))} linhas)",
                 data=to_csv_bytes(df_daily_mun),
-                file_name=f"clima_diario_{selected_mun}_{ano_ini}_{ano_fim}.csv",
+                file_name=f"clima_diario_{selected_mun}_{ano_ini}_{ano_fim}_{months_slug}.csv",
                 mime="text/csv",
                 width="stretch",
                 key="dl_exp_dia",
             )
             st.download_button(
-                label=f"⬇️ Série mensal agregada ({len(df_monthly_mun):,} linhas)".replace(",", "."),
+                label=f"⬇️ Série mensal agregada ({fmt_int(len(df_monthly_mun))} linhas)",
                 data=to_csv_bytes(df_monthly_mun),
-                file_name=f"clima_mensal_{selected_mun}_{ano_ini}_{ano_fim}.csv",
+                file_name=f"clima_mensal_{selected_mun}_{ano_ini}_{ano_fim}_{months_slug}.csv",
                 mime="text/csv",
                 width="stretch",
                 key="dl_exp_mes",
@@ -1316,7 +1423,7 @@ def main() -> None:
             st.download_button(
                 label=f"⬇️ Episódios de calor — {selected_mun} ({len(df_mun_episodes)} ep.)",
                 data=to_csv_bytes(df_mun_episodes),
-                file_name=f"episodios_{selected_mun}_{ano_ini}_{ano_fim}_limiar_{threshold_c:.1f}.csv",
+                file_name=f"episodios_{selected_mun}_{ano_ini}_{ano_fim}_{months_slug}_limiar_{threshold_c:.1f}.csv",
                 mime="text/csv",
                 width="stretch",
                 key="dl_exp_ep_mun",
@@ -1325,13 +1432,13 @@ def main() -> None:
     with ex2:
         with st.container(border=True, key="card_exp_all"):
             st.markdown(
-                f'<div class="card-title">Consolidado dos 16 municípios ({ano_ini}–{ano_fim} | limiar {threshold_c:.1f} °C)</div>',
+                f'<div class="card-title">Consolidado dos 16 municípios ({ano_ini}–{ano_fim} | {months_short_label} | limiar {threshold_c:.1f} °C)</div>',
                 unsafe_allow_html=True,
             )
             st.download_button(
                 label="⬇️ Comparativo consolidado dos 16 municípios",
                 data=to_csv_bytes(df_summary_16),
-                file_name=f"comparativo_16_municipios_{ano_ini}_{ano_fim}_limiar_{threshold_c:.1f}.csv",
+                file_name=f"comparativo_16_municipios_{ano_ini}_{ano_fim}_{months_slug}_limiar_{threshold_c:.1f}.csv",
                 mime="text/csv",
                 width="stretch",
                 key="dl_exp_comp16",
@@ -1339,7 +1446,7 @@ def main() -> None:
             st.download_button(
                 label=f"⬇️ Todos os episódios dos 16 municípios ({len(df_episodes_all)} ep.)",
                 data=to_csv_bytes(df_episodes_all),
-                file_name=f"episodios_16_municipios_{ano_ini}_{ano_fim}_limiar_{threshold_c:.1f}.csv",
+                file_name=f"episodios_16_municipios_{ano_ini}_{ano_fim}_{months_slug}_limiar_{threshold_c:.1f}.csv",
                 mime="text/csv",
                 width="stretch",
                 key="dl_exp_ep16",
@@ -1347,7 +1454,7 @@ def main() -> None:
             st.download_button(
                 label="⬇️ Base anual integrada (Clima + Efetivo IBGE)",
                 data=to_csv_bytes(df_joined_all),
-                file_name=f"base_anual_clima_ibge_{ano_ini}_{ano_fim}_limiar_{threshold_c:.1f}.csv",
+                file_name=f"base_anual_clima_ibge_{ano_ini}_{ano_fim}_{months_slug}_limiar_{threshold_c:.1f}.csv",
                 mime="text/csv",
                 width="stretch",
                 key="dl_exp_ibge",
